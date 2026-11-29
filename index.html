@@ -211,6 +211,7 @@
       font-size: 11px;
       color: var(--muted);
       text-align: center;
+      word-break: break-all;
     }
   </style>
 </head>
@@ -258,7 +259,7 @@
       <div class="signal-title" id="signalText">КҮТҮҮ</div>
       <div class="confidence" id="confText">Вероятность: 0%</div>
       <div class="timer" id="timerText">00:30</div>
-      <div class="reason" id="reasonText">Ожидание подтверждения по EMA 9/20 + свече, RSI 7, ADX, Bollinger Bands и ATR 14.</div>
+      <div class="reason" id="reasonText">Ожидание данных с API бэкенда...</div>
     </div>
 
     <div class="card">
@@ -269,7 +270,7 @@
       </div>
     </div>
 
-    <div class="footer-note" id="apiHint">Локальный расчёт • готов к подключению API бэкенда</div>
+    <div class="footer-note" id="apiHint">BACKEND_SIGNAL_URL не настроен</div>
   </div>
 
   <script>
@@ -279,8 +280,7 @@
       tg.expand();
     }
 
-    // При необходимости укажите URL вашего бэкенда, например: "https://your-domain.example/api/signal"
-    const BACKEND_SIGNAL_URL = "";
+    const BACKEND_SIGNAL_URL = "https://ad62f6d81c390c.app.lhr.life/api/signal";
 
     const PAIRS = {
       OTC: ["AED/CNY OTC", "AUD/CAD OTC", "AUD/CHF OTC", "CAD/JPY OTC"],
@@ -323,153 +323,6 @@
       document.getElementById("timerText").textContent = `${m}:${s}`;
     }
 
-    function generateSyntheticCandles(seedStr) {
-      let hash = 0;
-      for (let i = 0; i < seedStr.length; i++) {
-        hash = (hash * 31 + seedStr.charCodeAt(i) + Math.floor(Date.now() / 2000)) % 100000;
-      }
-      let price = 1.1 + (hash % 500) * 0.0001;
-      const candles = [];
-      for (let i = 0; i < 40; i++) {
-        const delta = (((hash + i * 17) % 19) - 9) * 0.00008;
-        const open = price;
-        const close = Math.max(0.0001, open + delta);
-        const high = Math.max(open, close) + Math.abs(delta) * 0.5;
-        const low = Math.min(open, close) - Math.abs(delta) * 0.5;
-        candles.push({ open, high, low, close });
-        price = close;
-      }
-      return candles;
-    }
-
-    function calcEma(values, period) {
-      const k = 2 / (period + 1);
-      let ema = values[0];
-      for (let i = 1; i < values.length; i++) {
-        ema = values[i] * k + ema * (1 - k);
-      }
-      return ema;
-    }
-
-    function calcRsi7(closes) {
-      let gains = 0, losses = 0;
-      for (let i = closes.length - 7; i < closes.length; i++) {
-        const diff = closes[i] - closes[i - 1];
-        if (diff > 0) gains += diff;
-        else losses += Math.abs(diff);
-      }
-      if (losses === 0) return gains > 0 ? 100 : 50;
-      const rs = (gains / 7) / (losses / 7);
-      return 100 - (100 / (1 + rs));
-    }
-
-    function evaluateLocalFiveIndicators(candles) {
-      const closes = candles.map(c => c.close);
-      const last = candles[candles.length - 1];
-      const bullCandle = last.close > last.open;
-      const bearCandle = last.close < last.open;
-
-      const ema9 = calcEma(closes.slice(-25), 9);
-      const ema20 = calcEma(closes.slice(-25), 20);
-      const rsi7 = calcRsi7(closes);
-
-      const slice20 = closes.slice(-20);
-      const bbMid = slice20.reduce((a, b) => a + b, 0) / 20;
-      const variance = slice20.reduce((a, b) => a + Math.pow(b - bbMid, 2), 0) / 20;
-      const std = Math.sqrt(variance);
-      const bbUpper = bbMid + 2 * std;
-      const bbLower = bbMid - 2 * std;
-
-      let atrSum = 0;
-      for (let i = candles.length - 14; i < candles.length; i++) {
-        const tr = Math.max(
-          candles[i].high - candles[i].low,
-          Math.abs(candles[i].high - candles[i - 1].close),
-          Math.abs(candles[i].low - candles[i - 1].close)
-        );
-        atrSum += tr;
-      }
-      const atr14 = atrSum / 14;
-      const relVol = atr14 / (last.close || 1);
-
-      // Прокси-оценка силы тренда (ADX)
-      const adxProxy = Math.min(50, Math.abs(ema9 - ema20) / (atr14 || 1e-6) * 25);
-
-      let callVotes = 0;
-      let putVotes = 0;
-      const notes = [];
-
-      if (ema9 > ema20 && bullCandle) {
-        callVotes++;
-        notes.push("EMA 9>20 + свеча вверх");
-      } else if (ema9 < ema20 && bearCandle) {
-        putVotes++;
-        notes.push("EMA 9<20 + свеча вниз");
-      } else {
-        notes.push("EMA 9/20 и свеча не согласованы");
-      }
-
-      if (rsi7 >= 52 && rsi7 <= 75) {
-        callVotes++;
-        notes.push(`RSI 7 (${rsi7.toFixed(1)}) рост`);
-      } else if (rsi7 >= 25 && rsi7 <= 48) {
-        putVotes++;
-        notes.push(`RSI 7 (${rsi7.toFixed(1)}) падение`);
-      } else {
-        notes.push(`RSI 7 (${rsi7.toFixed(1)}) нейтрально`);
-      }
-
-      if (adxProxy >= 20) {
-        if (ema9 >= ema20) callVotes++;
-        else putVotes++;
-        notes.push(`ADX (${adxProxy.toFixed(1)}) тренд есть`);
-      } else {
-        notes.push(`ADX (${adxProxy.toFixed(1)}) слабый тренд`);
-      }
-
-      if (last.close >= bbMid && last.close < bbUpper) {
-        callVotes++;
-        notes.push("BB выше средней");
-      } else if (last.close <= bbMid && last.close > bbLower) {
-        putVotes++;
-        notes.push("BB ниже средней");
-      } else {
-        notes.push("BB у границы");
-      }
-
-      if (relVol >= 0.00005) {
-        if (callVotes > putVotes) callVotes++;
-        else if (putVotes > callVotes) putVotes++;
-        notes.push("ATR 14 активность в норме");
-      } else {
-        return {
-          signal: "КҮТҮҮ",
-          confidence: 30,
-          reason: "Низкая волатильность по ATR 14 — режим КҮТҮҮ."
-        };
-      }
-
-      if (callVotes >= 4 && putVotes <= 1) {
-        return {
-          signal: "CALL",
-          confidence: Math.min(92, 65 + callVotes * 5),
-          reason: notes.join(" • ")
-        };
-      }
-      if (putVotes >= 4 && callVotes <= 1) {
-        return {
-          signal: "PUT",
-          confidence: Math.min(92, 65 + putVotes * 5),
-          reason: notes.join(" • ")
-        };
-      }
-      return {
-        signal: "КҮТҮҮ",
-        confidence: Math.max(callVotes, putVotes) * 15,
-        reason: `Недостаточно совпадений (CALL: ${callVotes}, PUT: ${putVotes}) — КҮТҮҮ.`
-      };
-    }
-
     function renderSignal(data) {
       const box = document.getElementById("signalBox");
       const title = document.getElementById("signalText");
@@ -495,20 +348,38 @@
 
     async function analyzeNow() {
       const asset = document.getElementById("assetSelect").value;
-      if (BACKEND_SIGNAL_URL) {
-        try {
-          const url = `${BACKEND_SIGNAL_URL}?asset=${encodeURIComponent(asset)}&exp=${expirationSec}`;
-          const res = await fetch(url);
-          if (res.ok) {
-            const json = await res.json();
-            renderSignal(json);
-            document.getElementById("apiHint").textContent = `Источник: сервер (${asset})`;
-            return;
-          }
-        } catch (_) {}
+      const hint = document.getElementById("apiHint");
+
+      if (!BACKEND_SIGNAL_URL) {
+        hint.textContent = "BACKEND_SIGNAL_URL көрсөтүлгөн эмес";
+        renderSignal({
+          signal: "КҮТҮҮ",
+          confidence: 0,
+          reason: "index.html ичинде BACKEND_SIGNAL_URL дарегин коюңуз."
+        });
+        return;
       }
-      const candles = generateSyntheticCandles(asset);
-      renderSignal(evaluateLocalFiveIndicators(candles));
+
+      try {
+        const base = BACKEND_SIGNAL_URL.replace(/\/+$/, "");
+        const url = `${base}?asset=${encodeURIComponent(asset)}&exp=${expirationSec}`;
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const json = await res.json();
+        renderSignal(json);
+        const cCount = json.candles_count ?? 0;
+        const sym = json.po_symbol || asset;
+        hint.textContent = `LIVE API • ${sym} • свеча: ${cCount}`;
+      } catch (err) {
+        hint.textContent = `API байланыш катасы: ${err.message || err}`;
+        renderSignal({
+          signal: "КҮТҮҮ",
+          confidence: 0,
+          reason: "Бэкенд / HTTPS тоннель жеткиликсиз болуп турат."
+        });
+      }
     }
 
     function recordResult(resType) {
@@ -518,7 +389,6 @@
       document.getElementById("lossCount").textContent = `LOSS: ${losses}`;
     }
 
-    // Цикл опроса каждые 2 секунды + тик таймера каждую секунду
     setInterval(() => {
       remainingSec = remainingSec > 1 ? remainingSec - 1 : expirationSec;
       updateTimerLabel();
@@ -534,4 +404,3 @@
   </script>
 </body>
 </html>
-
